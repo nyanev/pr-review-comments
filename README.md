@@ -5,6 +5,8 @@ A Chrome extension for GitHub pull requests. A floating **Open comments only** b
 - **Conversation:** hides the PR description, commits, events, plain comments, resolved threads and review summaries. The reviews that still have open threads stay, with only those threads.
 - **Files changed:** hides files with no open threads (and their file-tree entries). Inside the files that stay, shows only the 3 lines above and below each open thread and hides resolved threads. Large files that GitHub would show as "Load Diff" are loaded automatically.
 
+**Hide tests** (the second button) hides test files on Files changed, along with their file-tree entries, and review threads on test files on Conversation. It works on its own or together with the open-comments filter, which then leaves test-file threads out of the count. Test files are matched by path: test folders (`test/`, `tests/`, `__tests__/`, `spec/`, `e2e/`, `fixtures/`, ...) and names like `foo.test.ts`, `foo_test.go`, `test_foo.py`, `FooTest.java` and `*.snap`. To change what counts as a test, edit `TEST_FILE_PATTERNS` at the top of `content.js`.
+
 Nothing is removed from the page. Turning the filter off brings everything back. The on/off state is remembered across PRs and tabs.
 
 ## Install
@@ -17,7 +19,7 @@ After you change the code, click the reload icon on the extension's card, then r
 
 ## Use
 
-Open any `github.com/<owner>/<repo>/pull/<n>` page. Click the button at the bottom right, or press **Alt+Shift+O** (ignored while typing in a text box).
+Open any `github.com/<owner>/<repo>/pull/<n>` page. Click **Open comments only** at the bottom right, or press **Alt+Shift+O** (ignored while typing in a text box). Click **Hide tests** next to it to hide test files. Both settings are remembered.
 
 ## Limits
 

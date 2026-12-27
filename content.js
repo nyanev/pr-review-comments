@@ -1,7 +1,10 @@
-// PR Open Comments: on GitHub pull requests, hide everything except unresolved review threads.
+// PR Open Comments: on GitHub pull requests, hide everything except unresolved review threads,
+// and optionally hide test files.
 //
-// The script never removes anything. It sets data-proc="hide" / "keep" on page elements, and
-// content.css hides the "hide" ones only while <html> has the proc-active class.
+// The script never removes anything. It marks page elements with attributes, and content.css
+// hides them only while <html> has the matching class:
+//   data-proc="hide"       hidden while html.proc-active  (open comments only)
+//   data-proc-test="hide"  hidden while html.proc-tests   (hide test files)
 // Attributes are used instead of classes because React rewrites className on re-render.
 (() => {
   'use strict';
@@ -13,6 +16,7 @@
     thread: '.js-resolvable-timeline-thread-container',
     openThread: '.js-resolvable-timeline-thread-container[data-resolved="false"]',
     resolvedThread: '.js-resolvable-timeline-thread-container[data-resolved="true"]',
+    threadPath: 'a.text-mono[href*="#diff-"]',
     timelineSubItem: '.TimelineItem',
     timelineBadge: ':scope > .TimelineItem-badge',
     discussionBlock: '.js-discussion > *',
@@ -36,14 +40,32 @@
     classicRow: 'table.diff-table > tbody > tr',
   };
 
-  const CONTEXT_LINES = 3; // diff lines kept above and below each open thread
-  const STORAGE_KEY = 'procEnabled';
+  // A path is a test file if any of these match. Edit to suit your projects.
+  const TEST_FILE_PATTERNS = [
+    // test folders anywhere in the path
+    /(^|\/)(tests?|__tests__|__mocks__|__snapshots__|__fixtures__|spec|specs|e2e|testdata|fixtures)\//i,
+    // foo.test.ts, foo.spec.js, foo_test.go, foo_spec.rb, foo-test.js, foo.test.ts.snap
+    /[._-](test|spec)s?\.[^/]+$/i,
+    // test_foo.py
+    /(^|\/)test_[^/]+\.py$/i,
+    // FooTest.java, FooTests.cs, FooSpec.groovy, FooIT.kt, FooTest.php
+    /(Test|Tests|Spec|IT)\.(java|kt|kts|scala|groovy|cs|swift|php)$/,
+    // Jest snapshots
+    /\.snap$/i,
+  ];
+  const isTestPath = (path) => !!path && TEST_FILE_PATTERNS.some((re) => re.test(path));
 
-  let enabled = false;
+  const CONTEXT_LINES = 3; // diff lines kept above and below each open thread
+  const KEY_ENABLED = 'procEnabled';
+  const KEY_TESTS = 'procHideTests';
+
+  let enabled = false; // open comments only
+  let hideTests = false; // hide test files
   let currentKey = null; // pathname of the PR page being handled
   let data = null; // thread data for the Files tab, from GitHub's embedded JSON
   const domThreadOpen = new Map(); // thread id -> open?, as last seen rendered (newer than `data`)
   const domFileThreads = new Map(); // file digest -> Set(thread id), as seen rendered
+  const domDigestPath = new Map(); // file digest -> path, as seen rendered
   const autoLoaded = new Set(); // file digests whose "Load Diff" button we already pressed
 
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -52,6 +74,13 @@
   };
   const clearProc = (el) => {
     if (el.dataset.proc !== undefined) delete el.dataset.proc;
+  };
+  const setTest = (el, isTest) => {
+    if (isTest) {
+      if (el.dataset.procTest !== 'hide') el.dataset.procTest = 'hide';
+    } else if (el.dataset.procTest !== undefined) {
+      delete el.dataset.procTest;
+    }
   };
   const addTo = (map, key, value) => {
     if (!map.has(key)) map.set(key, new Set());
@@ -69,9 +98,15 @@
   // ---------------------------------------------------------------- Conversation tab
 
   function markConversation() {
+    const testThread = (t) => isTestPath(t.querySelector(SEL.threadPath)?.textContent.trim());
+    // An open thread counts unless it is on a test file and test files are hidden.
+    const counted = (root) => $$(SEL.openThread, root).filter((t) => !(hideTests && testThread(t)));
+
+    for (const t of $$(SEL.thread)) setTest(t, testThread(t));
+
     let open = 0;
     for (const item of $$(SEL.timelineItem)) {
-      const openThreads = item.querySelectorAll(SEL.openThread).length;
+      const openThreads = counted(item).length;
       if (!openThreads) {
         setProc(item, 'hide');
         continue;
@@ -82,7 +117,7 @@
       // and the open threads; hide the review summary text and the resolved threads.
       for (const sub of $$(SEL.timelineSubItem, item)) {
         if (sub.closest(SEL.thread)) continue;
-        const keep = sub.querySelector(SEL.openThread) || sub.querySelector(SEL.timelineBadge);
+        const keep = counted(sub).length || sub.querySelector(SEL.timelineBadge);
         setProc(sub, keep ? 'keep' : 'hide');
       }
       for (const t of $$(SEL.resolvedThread, item)) setProc(t, 'hide');
@@ -152,6 +187,8 @@
   }
 
   const entryDigest = (entry) => entry.querySelector(SEL.reactFileAnchor)?.id.slice(5) || null;
+  const digestPath = (digest) => data?.digestToPath.get(digest) || domDigestPath.get(digest) || null;
+  const skipFile = (digest) => hideTests && isTestPath(digestPath(digest));
 
   function readMarker(m) {
     if (!m.querySelector(SEL.reactThreadBody)) return null; // not a review thread
@@ -198,6 +235,12 @@
   function markReactFiles() {
     const entries = $$(SEL.reactFileEntry);
 
+    for (const entry of entries) {
+      const digest = entryDigest(entry);
+      const name = entry.querySelector(SEL.reactFileName)?.textContent.replace(/[\u200e\u200f]/g, '').trim();
+      if (digest && name) domDigestPath.set(digest, name);
+    }
+
     // What is rendered right now is newer than the embedded data (e.g. a thread just resolved).
     for (const m of $$(SEL.reactMarker)) {
       const t = readMarker(m);
@@ -213,17 +256,22 @@
     domFileThreads.forEach((ids, d) => ids.forEach((id) => addTo(files, d, id)));
 
     const openIds = new Set();
-    files.forEach((ids) => ids.forEach((id) => isOpen(id) && openIds.add(id)));
+    files.forEach((ids, d) => {
+      if (!skipFile(d)) ids.forEach((id) => isOpen(id) && openIds.add(id));
+    });
 
-    const hiddenPaths = new Set();
+    const procHidden = new Set();
     for (const entry of entries) {
       const digest = entryDigest(entry);
+      const path = digestPath(digest);
+      setTest(entry, isTestPath(path));
+
       const ids = (digest && files.get(digest)) || new Set();
       const rendered = !!entry.querySelector(SEL.reactRow);
       const knownByData = !!(data && data.complete && digest && data.digestToPath.has(digest));
       let decision = null; // null = can't tell yet, leave visible
-      if ([...ids].some(isOpen)) decision = 'keep';
-      else if (rendered || knownByData) decision = 'hide';
+      if (!skipFile(digest) && [...ids].some(isOpen)) decision = 'keep';
+      else if (rendered || knownByData || skipFile(digest)) decision = 'hide';
 
       if (decision) setProc(entry, decision);
       else clearProc(entry);
@@ -232,28 +280,29 @@
         if (rendered) trimRows(entry);
         else if (enabled) autoLoadDiff(entry, digest);
       }
-      if (decision === 'hide') {
-        const path =
-          data?.digestToPath.get(digest) ||
-          entry.querySelector(SEL.reactFileName)?.textContent.replace(/[\u200e\u200f]/g, '').trim();
-        if (path) hiddenPaths.add(path);
-      }
+      if (decision === 'hide' && path) procHidden.add(path);
     }
 
-    markTree(hiddenPaths);
+    markTree(procHidden);
     return { count: openIds.size, known: !!data };
   }
 
-  function markTree(hiddenPaths) {
+  function markTree(procHidden) {
     const items = $$(SEL.reactTreeItem);
     const isDir = (li) => !!li.querySelector(SEL.reactTreeGroup);
     for (const li of items) {
-      if (!isDir(li)) setProc(li, hiddenPaths.has(li.id) ? 'hide' : 'keep');
+      if (isDir(li)) continue;
+      setProc(li, procHidden.has(li.id) ? 'hide' : 'keep');
+      setTest(li, isTestPath(li.id));
     }
+    // Hide a folder when everything in it is hidden, by either filter.
+    const gone = (f, attr) => f.dataset[attr] === 'hide';
     for (const li of items.reverse()) {
       if (!isDir(li)) continue;
       const files = $$(SEL.reactTreeItem, li).filter((x) => !isDir(x));
-      setProc(li, files.length && files.every((f) => f.dataset.proc === 'hide') ? 'hide' : 'keep');
+      if (!files.length) continue;
+      setProc(li, files.every((f) => gone(f, 'proc') || (hideTests && gone(f, 'procTest'))) ? 'hide' : 'keep');
+      setTest(li, files.every((f) => gone(f, 'procTest') || (enabled && gone(f, 'proc'))));
     }
   }
 
@@ -262,7 +311,9 @@
   function markClassicFiles() {
     let open = 0;
     for (const file of $$(SEL.classicFile)) {
-      const openThreads = $$(SEL.openThread, file);
+      const isTest = isTestPath(file.dataset.tagsearchPath);
+      setTest(file, isTest);
+      const openThreads = hideTests && isTest ? [] : $$(SEL.openThread, file);
       open += openThreads.length;
       if (!openThreads.length) {
         setProc(file, 'hide');
@@ -284,51 +335,60 @@
   // ---------------------------------------------------------------- UI
 
   function ensureUI() {
-    let btn = document.getElementById('proc-toggle');
-    if (!btn) {
-      btn = document.createElement('button');
-      btn.id = 'proc-toggle';
-      btn.type = 'button';
-      btn.title = 'Show only unresolved review threads (Alt+Shift+O)';
-      btn.innerHTML =
-        '<span class="proc-dot"></span><span class="proc-label">Open comments only</span><span class="proc-count">…</span>';
-      btn.addEventListener('click', toggle);
-      document.body.appendChild(btn);
+    let bar = document.getElementById('proc-bar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'proc-bar';
+      bar.innerHTML =
+        '<div id="proc-empty">No open comments 🎉</div>' +
+        '<div class="proc-buttons">' +
+        '<button type="button" id="proc-tests" title="Hide test files and comments on them"></button>' +
+        '<button type="button" id="proc-toggle" title="Show only unresolved review threads (Alt+Shift+O)">' +
+        '<span class="proc-dot"></span><span class="proc-label">Open comments only</span><span class="proc-count">…</span>' +
+        '</button></div>';
+      bar.querySelector('#proc-toggle').addEventListener('click', toggleEnabled);
+      bar.querySelector('#proc-tests').addEventListener('click', toggleTests);
+      document.body.appendChild(bar);
     }
-    let note = document.getElementById('proc-empty');
-    if (!note) {
-      note = document.createElement('div');
-      note.id = 'proc-empty';
-      note.textContent = 'No open comments 🎉';
-      document.body.appendChild(note);
-    }
-    return { btn, note };
+    return bar;
   }
 
   function updateUI({ count, known }) {
-    const { btn, note } = ensureUI();
-    const text = known ? String(count) : '…';
-    const span = btn.querySelector('.proc-count');
-    if (span.textContent !== text) span.textContent = text;
-    btn.setAttribute('aria-pressed', String(enabled));
+    const bar = ensureUI();
+    const setText = (el, text) => {
+      if (el.textContent !== text) el.textContent = text;
+    };
+    setText(bar.querySelector('.proc-count'), known ? String(count) : '…');
+    setText(bar.querySelector('#proc-tests'), hideTests ? 'Tests hidden' : 'Hide tests');
+    bar.querySelector('#proc-toggle').setAttribute('aria-pressed', String(enabled));
+    bar.querySelector('#proc-tests').setAttribute('aria-pressed', String(hideTests));
+    const empty = bar.querySelector('#proc-empty');
     const show = known && count === 0 ? '1' : '0';
-    if (note.dataset.show !== show) note.dataset.show = show;
+    if (empty.dataset.show !== show) empty.dataset.show = show;
   }
 
   function removeUI() {
-    document.getElementById('proc-toggle')?.remove();
-    document.getElementById('proc-empty')?.remove();
+    document.getElementById('proc-bar')?.remove();
   }
 
-  function applyEnabled() {
-    document.documentElement.classList.toggle('proc-active', enabled && !!pageInfo());
+  function applyClasses() {
+    const onPr = !!pageInfo();
+    document.documentElement.classList.toggle('proc-active', enabled && onPr);
+    document.documentElement.classList.toggle('proc-tests', hideTests && onPr);
   }
 
-  function toggle() {
+  function toggleEnabled() {
     enabled = !enabled;
-    applyEnabled();
-    chrome.storage.local.set({ [STORAGE_KEY]: enabled });
+    applyClasses();
+    chrome.storage.local.set({ [KEY_ENABLED]: enabled });
     if (enabled) window.scrollTo({ top: 0 });
+    schedule();
+  }
+
+  function toggleTests() {
+    hideTests = !hideTests;
+    applyClasses();
+    chrome.storage.local.set({ [KEY_TESTS]: hideTests });
     schedule();
   }
 
@@ -336,16 +396,18 @@
 
   function reset() {
     for (const el of $$('[data-proc]')) clearProc(el);
+    for (const el of $$('[data-proc-test]')) setTest(el, false);
     data = null;
     loadingFor = null;
     domThreadOpen.clear();
     domFileThreads.clear();
+    domDigestPath.clear();
     autoLoaded.clear();
   }
 
   function run() {
     const page = pageInfo();
-    applyEnabled();
+    applyClasses();
     if (!page) {
       if (currentKey) {
         currentKey = null;
@@ -388,7 +450,7 @@
   }
 
   // GitHub navigates without page loads and renders diffs lazily, so re-run on DOM changes.
-  // data-proc is not in the attribute filter, so our own writes do not retrigger the observer.
+  // Our own data-proc* attributes are not in the filter, so marking does not retrigger it.
   new MutationObserver(schedule).observe(document.documentElement, {
     childList: true,
     subtree: true,
@@ -403,18 +465,20 @@
     const t = e.target;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     e.preventDefault();
-    toggle();
+    toggleEnabled();
   });
 
+  // Keep every open GitHub tab in step.
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && STORAGE_KEY in changes) {
-      enabled = !!changes[STORAGE_KEY].newValue;
-      schedule();
-    }
+    if (area !== 'local') return;
+    if (KEY_ENABLED in changes) enabled = !!changes[KEY_ENABLED].newValue;
+    if (KEY_TESTS in changes) hideTests = !!changes[KEY_TESTS].newValue;
+    schedule();
   });
 
-  chrome.storage.local.get({ [STORAGE_KEY]: false }, (v) => {
-    enabled = !!v[STORAGE_KEY];
+  chrome.storage.local.get({ [KEY_ENABLED]: false, [KEY_TESTS]: false }, (v) => {
+    enabled = !!v[KEY_ENABLED];
+    hideTests = !!v[KEY_TESTS];
     run();
   });
 })();
