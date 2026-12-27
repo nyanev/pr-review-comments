@@ -4,6 +4,16 @@ html.proc-tests [data-proc-test="hide"] {
   display: none !important;
 }
 
+/* Files changed: files with open threads first. The React file list is a flex column; the
+   classic one is made into one while the filter is on. */
+html.proc-active [data-proc-first="1"] {
+  order: -1;
+}
+html.proc-active .js-diff-progressive-container:has(> [data-proc-first="1"]) {
+  display: flex;
+  flex-direction: column;
+}
+
 /* "without tests +N -M" next to GitHub's own line count in the PR header */
 .proc-stat {
   display: inline-flex;

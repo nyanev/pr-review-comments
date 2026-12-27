@@ -90,6 +90,13 @@
       delete el.dataset.procTest;
     }
   };
+  const setFirst = (el, first) => {
+    if (first) {
+      if (el.dataset.procFirst !== '1') el.dataset.procFirst = '1';
+    } else if (el.dataset.procFirst !== undefined) {
+      delete el.dataset.procFirst;
+    }
+  };
   const addTo = (map, key, value) => {
     if (!map.has(key)) map.set(key, new Set());
     map.get(key).add(value);
@@ -302,6 +309,15 @@
     rows.forEach((row, i) => setProc(row, keep.has(i) ? 'keep' : 'hide'));
   }
 
+  // A file without open threads shows in full; only its resolved threads are hidden.
+  function untrimRows(entry) {
+    for (const row of $$(SEL.reactRow, entry)) clearProc(row);
+    for (const m of $$(SEL.reactMarker, entry)) {
+      const t = readMarker(m);
+      if (t) setProc(m, isOpen(t.id) ? 'keep' : 'hide');
+    }
+  }
+
   // Large files show a "Load Diff" button instead of the code. A file kept for an open thread is
   // only useful with its code, so press the button for it (once per file).
   function autoLoadDiff(entry, digest) {
@@ -340,49 +356,41 @@
       if (!skipFile(d)) ids.forEach((id) => isOpen(id) && openIds.add(id));
     });
 
-    const procHidden = new Set();
+    // Every file stays visible. Files with open threads move to the top (CSS order) and are
+    // trimmed to the lines around those threads; the rest follow in GitHub's order, in full.
     for (const entry of entries) {
       const digest = entryDigest(entry);
-      const path = digestPath(digest);
-      setTest(entry, isTestPath(path));
+      setTest(entry, isTestPath(digestPath(digest)));
 
       const ids = (digest && files.get(digest)) || new Set();
       const rendered = !!entry.querySelector(SEL.reactRow);
-      const knownByData = !!(data && data.complete && digest && data.digestToPath.has(digest));
-      let decision = null; // null = can't tell yet, leave visible
-      if (!skipFile(digest) && [...ids].some(isOpen)) decision = 'keep';
-      else if (rendered || knownByData || skipFile(digest)) decision = 'hide';
+      const first = !skipFile(digest) && [...ids].some(isOpen);
+      setFirst(entry, first);
+      clearProc(entry);
 
-      if (decision) setProc(entry, decision);
-      else clearProc(entry);
-
-      if (decision === 'keep') {
+      if (first) {
         if (rendered) trimRows(entry);
         else if (enabled) autoLoadDiff(entry, digest);
+      } else if (rendered) {
+        untrimRows(entry);
       }
-      if (decision === 'hide' && path) procHidden.add(path);
     }
 
-    markTree(procHidden);
+    markTree();
     return { count: openIds.size, known: !!data };
   }
 
-  function markTree(procHidden) {
+  // The file tree only changes for Hide tests: test files go, and so do folders left empty.
+  function markTree() {
     const items = $$(SEL.reactTreeItem);
     const isDir = (li) => !!li.querySelector(SEL.reactTreeGroup);
     for (const li of items) {
-      if (isDir(li)) continue;
-      setProc(li, procHidden.has(li.id) ? 'hide' : 'keep');
-      setTest(li, isTestPath(li.id));
+      if (!isDir(li)) setTest(li, isTestPath(li.id));
     }
-    // Hide a folder when everything in it is hidden, by either filter.
-    const gone = (f, attr) => f.dataset[attr] === 'hide';
     for (const li of items.reverse()) {
       if (!isDir(li)) continue;
       const files = $$(SEL.reactTreeItem, li).filter((x) => !isDir(x));
-      if (!files.length) continue;
-      setProc(li, files.every((f) => gone(f, 'proc') || (hideTests && gone(f, 'procTest'))) ? 'hide' : 'keep');
-      setTest(li, files.every((f) => gone(f, 'procTest') || (enabled && gone(f, 'proc'))));
+      if (files.length) setTest(li, files.every((f) => f.dataset.procTest === 'hide'));
     }
   }
 
@@ -395,12 +403,13 @@
       setTest(file, isTest);
       const openThreads = hideTests && isTest ? [] : $$(SEL.openThread, file);
       open += openThreads.length;
+      setFirst(file, openThreads.length > 0);
+      const rows = $$(SEL.classicRow, file);
       if (!openThreads.length) {
-        setProc(file, 'hide');
+        rows.forEach(clearProc);
+        for (const t of $$(SEL.resolvedThread, file)) setProc(t, 'hide');
         continue;
       }
-      setProc(file, 'keep');
-      const rows = $$(SEL.classicRow, file);
       const keep = new Set();
       rows.forEach((row, i) => {
         if (row.querySelector(SEL.openThread)) {
@@ -477,6 +486,7 @@
   function reset() {
     for (const el of $$('[data-proc]')) clearProc(el);
     for (const el of $$('[data-proc-test]')) setTest(el, false);
+    for (const el of $$('[data-proc-first]')) setFirst(el, false);
     data = null;
     loadingFor = null;
     domThreadOpen.clear();

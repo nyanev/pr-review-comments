@@ -3,7 +3,7 @@
 A Chrome extension for GitHub pull requests. A floating **Open comments only** button hides everything except unresolved review threads, on both the **Conversation** and **Files changed** tabs. The button shows how many threads are open.
 
 - **Conversation:** hides the PR description, commits, events, plain comments, resolved threads and review summaries. The reviews that still have open threads stay, with only those threads.
-- **Files changed:** hides files with no open threads (and their file-tree entries). Inside the files that stay, shows only the 3 lines above and below each open thread and hides resolved threads. Large files that GitHub would show as "Load Diff" are loaded automatically.
+- **Files changed:** keeps every file but moves the ones with open threads to the top. Those are trimmed to the 3 lines above and below each open thread, and large ones that GitHub would show as "Load Diff" are loaded automatically. All other files follow in full, in GitHub's order. Resolved threads are hidden everywhere.
 
 **Hide tests** (the second button) hides test files on Files changed, along with their file-tree entries, and review threads on test files on Conversation. It works on its own or together with the open-comments filter, which then leaves test-file threads out of the count. Test files are matched by path: test folders (`test/`, `tests/`, `__tests__/`, `spec/`, `e2e/`, `fixtures/`, ...) and names like `foo.test.ts`, `foo_test.go`, `test_foo.py`, `FooTest.java` and `*.snap`. To change what counts as a test, edit `TEST_FILE_PATTERNS` at the top of `content.js`.
 
