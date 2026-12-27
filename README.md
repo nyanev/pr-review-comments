@@ -7,6 +7,8 @@ A Chrome extension for GitHub pull requests. A floating **Open comments only** b
 
 **Hide tests** (the second button) hides test files on Files changed, along with their file-tree entries, and review threads on test files on Conversation. It works on its own or together with the open-comments filter, which then leaves test-file threads out of the count. Test files are matched by path: test folders (`test/`, `tests/`, `__tests__/`, `spec/`, `e2e/`, `fixtures/`, ...) and names like `foo.test.ts`, `foo_test.go`, `test_foo.py`, `FooTest.java` and `*.snap`. To change what counts as a test, edit `TEST_FILE_PATTERNS` at the top of `content.js`.
 
+**Lines without tests:** on a PR that changes test files, the line count in the PR header (`+2,297 −8 ■■■■□`) gets a second count next to it, such as `without tests +1,840 −8`. It's always shown, whether or not Hide tests is on. If GitHub leaves some files out of the page data (it can on very large PRs), the second count is left out rather than shown wrong.
+
 Nothing is removed from the page. Turning the filter off brings everything back. The on/off state is remembered across PRs and tabs.
 
 ## Install

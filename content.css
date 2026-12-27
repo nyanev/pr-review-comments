@@ -4,6 +4,29 @@ html.proc-tests [data-proc-test="hide"] {
   display: none !important;
 }
 
+/* "without tests +N -M" next to GitHub's own line count in the PR header */
+.proc-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--borderColor-default, #d0d7de);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.proc-stat-label {
+  font-weight: 400;
+  color: var(--fgColor-muted, #656d76);
+}
+.proc-stat-add {
+  color: var(--fgColor-success, #1a7f37);
+}
+.proc-stat-del {
+  color: var(--fgColor-danger, #d1242f);
+}
+
 /* Floating bar: "No open comments" note above, then the two buttons */
 #proc-bar {
   position: fixed;

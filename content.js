@@ -35,6 +35,12 @@
     reactTreeGroup: 'ul[role="group"]',
     embeddedData: 'script[data-target="react-app.embeddedData"]',
 
+    // PR header line count ("+2,297 -8 ■■■■□"), on every PR tab
+    diffstatSquare: '[data-testid$=" diffstat"]',
+    pageHeader: '[class*="PageHeader"]',
+    diffstatAdd: '.fgColor-success',
+    diffstatDel: '.fgColor-danger',
+
     // Files changed tab, classic view (older /files page)
     classicFile: '.file.js-file, .file[data-tagsearch-path]',
     classicRow: 'table.diff-table > tbody > tr',
@@ -67,6 +73,8 @@
   const domFileThreads = new Map(); // file digest -> Set(thread id), as seen rendered
   const domDigestPath = new Map(); // file digest -> path, as seen rendered
   const autoLoaded = new Set(); // file digests whose "Load Diff" button we already pressed
+  let stats = null; // line counts for the whole PR, with and without test files
+  let statsFor = null; // PR path the stats were loaded (or are loading) for
 
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const setProc = (el, v) => {
@@ -90,9 +98,9 @@
   // ---------------------------------------------------------------- page detection
 
   function pageInfo() {
-    const m = location.pathname.match(/^\/[^/]+\/[^/]+\/pull\/(\d+)(?:\/(files|changes)(?:\/.*)?)?\/?$/);
+    const m = location.pathname.match(/^(\/[^/]+\/[^/]+\/pull\/(\d+))(?:\/(files|changes)(?:\/.*)?)?\/?$/);
     if (!m) return null;
-    return { pr: m[1], view: m[2] ? 'files' : 'conversation', key: location.pathname };
+    return { pr: m[2], base: m[1], view: m[3] ? 'files' : 'conversation', key: location.pathname };
   }
 
   // ---------------------------------------------------------------- Conversation tab
@@ -163,21 +171,93 @@
   // The Files list is virtualized: files off screen are empty placeholders. To know which of them
   // have open threads, read the thread map GitHub embeds in the page. After a client-side
   // navigation the embedded copy belongs to another page, so fetch this page's HTML instead.
+  // Use the copy embedded in this page when it is the page asked for, otherwise fetch it (as the
+  // signed-in user, same origin). Resolves to null when the data can't be read.
+  async function getRoute(path, pr) {
+    if (location.pathname === path) {
+      const route = parseRoute(document.querySelector(SEL.embeddedData)?.textContent, pr);
+      if (route) return route;
+    }
+    try {
+      const res = await fetch(path, { credentials: 'same-origin' });
+      const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+      return parseRoute(doc.querySelector(SEL.embeddedData)?.textContent, pr);
+    } catch (_) {
+      return null;
+    }
+  }
+
   async function loadChangesData(page) {
     const key = page.key;
-    let route = parseRoute(document.querySelector(SEL.embeddedData)?.textContent, page.pr);
-    if (!route) {
-      try {
-        const res = await fetch(location.pathname, { credentials: 'same-origin' });
-        const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
-        route = parseRoute(doc.querySelector(SEL.embeddedData)?.textContent, page.pr);
-      } catch (_) {
-        /* fall back to what is rendered */
-      }
-    }
+    const route = await getRoute(location.pathname, page.pr);
     if (currentKey !== key || !route) return;
     data = buildData(route);
     schedule();
+  }
+
+  // ---------------------------------------------------------------- line counts without tests
+
+  // The header's "+N -M" covers the whole PR, so total the per-file counts of the PR's own
+  // changes page (not a single-commit view) and again without test files.
+  async function loadStats(page) {
+    if (statsFor === page.base) return;
+    statsFor = page.base;
+    stats = null;
+    const route = await getRoute(page.base + '/changes', page.pr);
+    if (statsFor !== page.base || !route) return;
+    const s = { base: page.base, add: 0, del: 0, addNoTest: 0, delNoTest: 0, testFiles: 0 };
+    for (const f of route.diffSummaries || []) {
+      const add = f.linesAdded || 0;
+      const del = f.linesDeleted || 0;
+      s.add += add;
+      s.del += del;
+      if (isTestPath(f.path)) s.testFiles++;
+      else {
+        s.addNoTest += add;
+        s.delNoTest += del;
+      }
+    }
+    stats = s;
+    schedule();
+  }
+
+  const fmt = (n) => n.toLocaleString('en-US');
+  const headerNumber = (group, sel) => {
+    const text = group.querySelector(sel)?.textContent.replace(/[^\d]/g, '');
+    return text ? Number(text) : null;
+  };
+
+  function markStats(page) {
+    const groups = new Set();
+    for (const square of $$(SEL.diffstatSquare)) {
+      const group = square.parentElement?.parentElement;
+      if (group && group.closest(SEL.pageHeader) && !group.closest(SEL.reactFileEntry)) groups.add(group);
+    }
+    for (const group of groups) {
+      let el = group.querySelector(':scope > .proc-stat');
+      const s = stats && stats.base === page.base ? stats : null;
+      // Show it only for a PR that touches tests, and only when our totals agree with GitHub's
+      // (they won't if GitHub left files out of the page data, as it can on huge PRs).
+      const agrees =
+        s && headerNumber(group, SEL.diffstatAdd) === s.add && headerNumber(group, SEL.diffstatDel) === s.del;
+      if (!s || !s.testFiles || !agrees) {
+        el?.remove();
+        continue;
+      }
+      const value = `${s.addNoTest}/${s.delNoTest}`;
+      if (el && el.dataset.value === value) continue;
+      if (!el) {
+        el = document.createElement('span');
+        el.className = 'proc-stat';
+        group.appendChild(el);
+      }
+      el.dataset.value = value;
+      el.title = `Lines changed without the ${s.testFiles} test file${s.testFiles === 1 ? '' : 's'}`;
+      el.innerHTML =
+        '<span class="proc-stat-label">without tests</span>' +
+        `<span class="proc-stat-add">+${fmt(s.addNoTest)}</span>` +
+        `<span class="proc-stat-del">−${fmt(s.delNoTest)}</span>`;
+    }
   }
 
   function isOpen(id) {
@@ -413,6 +493,8 @@
         currentKey = null;
         reset();
         removeUI();
+        stats = null;
+        statsFor = null;
       }
       return;
     }
@@ -420,6 +502,8 @@
       currentKey = page.key;
       reset();
     }
+    loadStats(page);
+    markStats(page);
     let result;
     if (page.view === 'conversation') {
       result = markConversation();
