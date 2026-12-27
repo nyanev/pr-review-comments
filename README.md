@@ -1,0 +1,32 @@
+# PR Open Comments
+
+A Chrome extension for GitHub pull requests. A floating **Open comments only** button hides everything except unresolved review threads, on both the **Conversation** and **Files changed** tabs. The button shows how many threads are open.
+
+- **Conversation:** hides the PR description, commits, events, plain comments, resolved threads and review summaries. The reviews that still have open threads stay, with only those threads.
+- **Files changed:** hides files with no open threads (and their file-tree entries). Inside the files that stay, shows only the 3 lines above and below each open thread and hides resolved threads. Large files that GitHub would show as "Load Diff" are loaded automatically.
+
+Nothing is removed from the page. Turning the filter off brings everything back. The on/off state is remembered across PRs and tabs.
+
+## Install
+
+1. Open `chrome://extensions`.
+2. Turn on **Developer mode** (top right).
+3. Click **Load unpacked** and choose this folder.
+
+After you change the code, click the reload icon on the extension's card, then reload the GitHub tab.
+
+## Use
+
+Open any `github.com/<owner>/<repo>/pull/<n>` page. Click the button at the bottom right, or press **Alt+Shift+O** (ignored while typing in a text box).
+
+## Limits
+
+- **Outdated threads** (comments on code that has since changed) appear only on the Conversation tab. GitHub doesn't show them in the Files changed diff, so they can't appear there.
+- On very long Conversation timelines, GitHub hides the middle behind **Load more…**. Threads in that hidden part aren't counted until you load them. The Load more button stays visible while the filter is on.
+- The extension relies on GitHub's markup, which changes from time to time. Every selector is in the `SEL` object at the top of `content.js`, so that's the place to fix it if it breaks.
+
+## How it works
+
+`content.js` runs on github.com, re-runs whenever the page changes (GitHub navigates and loads diffs without full page loads), and marks elements with `data-proc="hide"` or `data-proc="keep"`. `content.css` hides the `hide` elements only while `<html>` has the `proc-active` class.
+
+The Files changed list is virtualized: files off screen are empty placeholders. To know which files have open threads, the extension reads the thread map GitHub embeds in the page (fetching the page's HTML again after a client-side navigation). What is rendered on screen takes priority, so resolving a thread hides it right away.

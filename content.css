@@ -1,0 +1,70 @@
+/* Everything is scoped to html.proc-active, so turning the filter off restores the page. */
+html.proc-active [data-proc="hide"] {
+  display: none !important;
+}
+
+/* Floating toggle */
+#proc-toggle {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--borderColor-default, #d0d7de);
+  background: var(--bgColor-default, #fff);
+  color: var(--fgColor-default, #1f2328);
+  font: 500 13px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
+  cursor: pointer;
+  user-select: none;
+}
+#proc-toggle:hover {
+  border-color: var(--borderColor-emphasis, #8c959f);
+}
+#proc-toggle .proc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fgColor-muted, #8c959f);
+}
+#proc-toggle .proc-count {
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bgColor-neutral-muted, #eaeef2);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+html.proc-active #proc-toggle {
+  background: var(--bgColor-accent-emphasis, #0969da);
+  border-color: var(--bgColor-accent-emphasis, #0969da);
+  color: #fff;
+}
+html.proc-active #proc-toggle .proc-dot {
+  background: #fff;
+}
+html.proc-active #proc-toggle .proc-count {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* "Nothing open" note, only shown while the filter is on */
+#proc-empty {
+  display: none;
+}
+html.proc-active #proc-empty[data-show="1"] {
+  display: block;
+  position: fixed;
+  right: 20px;
+  bottom: 64px;
+  z-index: 2147483000;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--bgColor-success-muted, #dafbe1);
+  color: var(--fgColor-success, #1a7f37);
+  font: 500 13px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
